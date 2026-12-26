@@ -213,7 +213,7 @@
                       <input type="text" id="doc-institution" name="institution" maxlength="120" placeholder="Optional (shown on cover)" />
                     </div>
                   </div>
-                  <div class="form-row-2 align-center">
+                  <div class="form-row-2 align-center" style="margin-bottom: 0.85rem;">
                     <div class="form-group" style="margin-bottom:0;">
                       <label for="doc-depth">Content Depth</label>
                       <select id="doc-depth" name="depth">
@@ -222,11 +222,43 @@
                         {% endfor %}
                       </select>
                     </div>
-                    <label class="toggle-wrap" for="doc-toc">
+                    <div class="form-group" style="margin-bottom:0;">
+                      <label for="doc-visual-density">Visual Density</label>
+                      <select id="doc-visual-density" name="visual_density">
+                        {% for vd in visual_densities %}
+                        <option value="{{ vd }}" {{ 'selected' if vd == 'Medium' else '' }}>{{ vd }}</option>
+                        {% endfor %}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="visual-options-grid">
+                    <label class="toggle-wrap compact" for="doc-images">
+                      <input type="checkbox" id="doc-images" name="include_images" checked />
+                      <span class="toggle-slider"></span>
+                      <span class="toggle-label">Relevant photographs</span>
+                    </label>
+                    <label class="toggle-wrap compact" for="doc-diagrams">
+                      <input type="checkbox" id="doc-diagrams" name="include_diagrams" checked />
+                      <span class="toggle-slider"></span>
+                      <span class="toggle-label">Diagrams &amp; flowcharts</span>
+                    </label>
+                    <label class="toggle-wrap compact" for="doc-charts">
+                      <input type="checkbox" id="doc-charts" name="include_charts" checked />
+                      <span class="toggle-slider"></span>
+                      <span class="toggle-label">Charts &amp; graphs</span>
+                    </label>
+                    <label class="toggle-wrap compact" for="doc-toc">
                       <input type="checkbox" id="doc-toc" name="include_toc" checked />
                       <span class="toggle-slider"></span>
-                      <span class="toggle-label">Include Table of Contents</span>
+                      <span class="toggle-label">Table of Contents</span>
                     </label>
+                  </div>
+
+                  <div class="estimate-strip" id="estimate-strip">
+                    <span>Estimated length: <strong id="est-pages">5–7 pages</strong></span>
+                    <span class="est-sep">•</span>
+                    <span id="est-visuals">Photos, diagrams &amp; charts enabled</span>
                   </div>
                 </div>
               </details>
@@ -256,11 +288,15 @@
               <div class="preview-tabs" role="tablist">
                 <button class="tab-btn active" data-tab="pdf" role="tab" aria-selected="true">
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-                  PDF Preview
+                  PDF
+                </button>
+                <button class="tab-btn" data-tab="visuals" role="tab" aria-selected="false">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+                  Visuals <span class="tab-count hidden" id="tab-visuals-count">0</span>
                 </button>
                 <button class="tab-btn" data-tab="outline" role="tab" aria-selected="false">
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-                  Structured Content
+                  Structure
                 </button>
               </div>
 
@@ -284,6 +320,8 @@
                 <span class="source-badge" id="meta-doc-source">Smart Fallback</span>
               </div>
               <div class="doc-meta-stats">
+                <span id="meta-doc-visuals">0 visuals</span>
+                <span>•</span>
                 <span id="meta-doc-pages">0 pages</span>
                 <span>•</span>
                 <span id="meta-doc-size">0 KB</span>
@@ -316,28 +354,36 @@
                 <p>Enter a document title, topic, and description on the left — or click <strong>Auto-fill demo</strong> to test instantly.</p>
                 <div class="empty-features">
                   <span>Cover Page</span>
+                  <span>Relevant Photos</span>
+                  <span>Diagrams &amp; Flowcharts</span>
+                  <span>Charts &amp; Graphs</span>
                   <span>Table of Contents</span>
-                  <span>Examples &amp; Key Points</span>
-                  <span>Page Numbers</span>
                 </div>
               </div>
 
               <!-- Loading Stepper Overlay -->
               <div class="loading-overlay hidden" id="loading-overlay" role="status" aria-live="polite">
                 <div class="spinner-ring"></div>
-                <h3 id="loading-title">Creating Your PDF...</h3>
-                <p class="loading-sub" id="loading-sub">This typically takes just a few seconds.</p>
+                <h3 id="loading-title">Building Your Visual PDF...</h3>
+                <p class="loading-sub" id="loading-sub">Fetching photos, rendering diagrams, and compiling A4 pages.</p>
                 <ul class="progress-steps" id="progress-steps">
-                  <li data-step="0" class="active"><span class="step-dot"></span>Validating prompt &amp; structure</li>
-                  <li data-step="1"><span class="step-dot"></span>Generating structured content (AI / Fallback)</li>
-                  <li data-step="2"><span class="step-dot"></span>Designing cover page &amp; Table of Contents</li>
-                  <li data-step="3"><span class="step-dot"></span>Compiling PDF headers, footers &amp; page numbers</li>
+                  <li data-step="0" class="active"><span class="step-dot"></span>Understanding topic &amp; scope</li>
+                  <li data-step="1"><span class="step-dot"></span>Generating content with Gemini</li>
+                  <li data-step="2"><span class="step-dot"></span>Finding relevant photographs</li>
+                  <li data-step="3"><span class="step-dot"></span>Creating diagrams and charts</li>
+                  <li data-step="4"><span class="step-dot"></span>Designing PDF pages</li>
+                  <li data-step="5"><span class="step-dot"></span>Finalizing PDF</li>
                 </ul>
               </div>
 
               <!-- PDF Iframe Tab -->
               <div class="tab-panel active hidden" id="panel-pdf">
                 <iframe id="pdf-iframe" title="Generated PDF Preview"></iframe>
+              </div>
+
+              <!-- Visual Assets Preview Tab -->
+              <div class="tab-panel hidden" id="panel-visuals">
+                <div class="visuals-gallery" id="visuals-gallery"></div>
               </div>
 
               <!-- Structured Outline Tab -->

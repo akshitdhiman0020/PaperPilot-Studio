@@ -188,6 +188,30 @@
     }
   }
 
+  function updateEstimate() {
+    const depth = $("doc-depth").value;
+    const density = $("doc-visual-density").value;
+    const hasToc = $("doc-toc").checked;
+    const hasImg = $("doc-images").checked;
+    const hasDiag = $("doc-diagrams").checked;
+    const hasChart = $("doc-charts").checked;
+
+    const baseMap = { Concise: 3, Standard: 4, Comprehensive: 6 };
+    const visBonus = density === "High" ? 3 : density === "Medium" ? 2 : 1;
+    const enabledCount = (hasImg ? 1 : 0) + (hasDiag ? 1 : 0) + (hasChart ? 1 : 0);
+    const estLow = baseMap[depth] + (hasToc ? 1 : 0) + (enabledCount > 0 ? Math.max(1, visBonus - 1) : 0);
+    const estHigh = estLow + (enabledCount > 1 ? 2 : 1);
+
+    $("est-pages").textContent = `${estLow}–${estHigh} pages`;
+    const activeParts = [];
+    if (hasImg) activeParts.push("Photos");
+    if (hasDiag) activeParts.push("Diagrams");
+    if (hasChart) activeParts.push("Charts");
+    $("est-visuals").textContent = activeParts.length
+      ? `${activeParts.join(", ")} (${density})`
+      : "Text & tables only";
+  }
+
   function validateForm() {
     clearFieldErrors();
     const payload = {
@@ -200,6 +224,10 @@
       institution: $("doc-institution").value.trim(),
       depth: $("doc-depth").value,
       include_toc: $("doc-toc").checked,
+      include_images: $("doc-images").checked,
+      include_diagrams: $("doc-diagrams").checked,
+      include_charts: $("doc-charts").checked,
+      visual_density: $("doc-visual-density").value,
     };
 
     const errors = {};
@@ -244,7 +272,7 @@
         current += 1;
         steps[current].classList.add("active");
       }
-    }, 900);
+    }, 1800);
   }
 
   function stopLoading(success = true) {
@@ -273,7 +301,72 @@
       btn.setAttribute("aria-selected", isActive ? "true" : "false");
     });
     $("panel-pdf").classList.toggle("active", tab === "pdf");
+    $("panel-visuals").classList.toggle("active", tab === "visuals");
     $("panel-outline").classList.toggle("active", tab === "outline");
+  }
+
+  function renderVisuals(doc) {
+    const gallery = $("visuals-gallery");
+    const countBadge = $("tab-visuals-count");
+    const vs = doc.visual_summary || {};
+    const items = Array.isArray(vs.items) ? vs.items : [];
+
+    if (items.length > 0) {
+      countBadge.textContent = items.length;
+      countBadge.classList.remove("hidden");
+    } else {
+      countBadge.classList.add("hidden");
+    }
+
+    if (items.length === 0) {
+      gallery.innerHTML = `
+        <div class="visuals-empty">
+          <h4>No Visual Assets Attached</h4>
+          <p>Enable Photographs, Diagrams &amp; Flowcharts, or Charts &amp; Graphs and regenerate to embed visuals automatically.</p>
+        </div>`;
+      return;
+    }
+
+    const summaryBar = `
+      <div class="visuals-summary-bar">
+        <span class="vis-pill photo">${vs.photos_count || 0} Photos</span>
+        <span class="vis-pill diagram">${vs.diagrams_count || 0} Diagrams</span>
+        <span class="vis-pill chart">${vs.charts_count || 0} Charts</span>
+        <span class="vis-pill table">${vs.tables_count || 0} Tables</span>
+      </div>`;
+
+    const cardsHtml = items
+      .map((item) => {
+        const badgeLabel = escapeHtml((item.subtype || item.kind || "visual").replace(/_/g, " "));
+        const imgHtml = item.preview_url
+          ? `<div class="vis-thumb-wrap"><img src="${item.preview_url}?t=${Date.now()}" alt="${escapeHtml(item.caption || item.title)}" loading="lazy" /></div>`
+          : `<div class="vis-table-placeholder">Structured Comparison Table embedded directly in PDF</div>`;
+        const creditHtml = item.credit
+          ? `<div class="vis-credit">Source: ${item.source_url ? `<a href="${escapeHtml(item.source_url)}" target="_blank" rel="noopener">${escapeHtml(item.credit)}</a>` : escapeHtml(item.credit)}</div>`
+          : item.is_illustrative
+          ? `<div class="vis-credit">Illustrative educational estimate</div>`
+          : "";
+        return `
+          <article class="vis-card">
+            <div class="vis-card-head">
+              <span class="vis-fig-label">${escapeHtml(item.figure_label || "Figure")}</span>
+              <span class="vis-type-chip ${escapeHtml(item.kind || "diagram")}">${badgeLabel}</span>
+            </div>
+            ${imgHtml}
+            <div class="vis-card-body">
+              <h5>${escapeHtml(item.title || item.caption)}</h5>
+              ${item.caption && item.caption !== item.title ? `<p class="vis-caption">${escapeHtml(item.caption)}</p>` : ""}
+              ${item.explanation ? `<p class="vis-explain">${escapeHtml(item.explanation)}</p>` : ""}
+              <div class="vis-meta-foot">
+                <span>Chapter: ${escapeHtml(item.chapter || "—")}</span>
+              </div>
+              ${creditHtml}
+            </div>
+          </article>`;
+      })
+      .join("");
+
+    gallery.innerHTML = `${summaryBar}<div class="vis-grid">${cardsHtml}</div>`;
   }
 
   function renderOutline(doc) {
@@ -358,6 +451,7 @@
     state.currentDoc = doc;
     $("preview-empty").classList.add("hidden");
     $("panel-pdf").classList.remove("hidden");
+    $("panel-visuals").classList.remove("hidden");
     $("panel-outline").classList.remove("hidden");
     $("doc-meta-strip").classList.remove("hidden");
 
@@ -376,6 +470,8 @@
     const srcEl = $("meta-doc-source");
     srcEl.textContent = doc.source === "gemini" ? "Gemini Live AI" : "Smart Fallback";
     srcEl.className = `source-badge ${doc.source === "gemini" ? "gemini" : "fallback"}`;
+    const totalVisuals = (doc.visual_summary && doc.visual_summary.total_visuals) || 0;
+    $("meta-doc-visuals").textContent = `${totalVisuals} ${totalVisuals === 1 ? "visual" : "visuals"}`;
     $("meta-doc-pages").textContent = `${doc.page_count} ${doc.page_count === 1 ? "page" : "pages"}`;
     $("meta-doc-size").textContent = formatBytes(doc.file_size_bytes);
 
@@ -389,6 +485,7 @@
 
     // Cache-bust iframe preview URL so regeneration always refreshes cleanly
     $("pdf-iframe").src = `${doc.preview_url}?t=${Date.now()}`;
+    renderVisuals(doc);
     renderOutline(doc);
     switchPreviewTab("pdf");
   }
@@ -397,15 +494,23 @@
     $("pdf-form").reset();
     $("doc-type").value = "Report";
     $("doc-depth").value = "Standard";
+    $("doc-visual-density").value = "Medium";
     $("doc-toc").checked = true;
+    $("doc-images").checked = true;
+    $("doc-diagrams").checked = true;
+    $("doc-charts").checked = true;
     setLanguage("English");
     updateCharCounter();
+    updateEstimate();
     clearFieldErrors();
 
     state.currentDoc = null;
     $("pdf-iframe").src = "about:blank";
+    $("visuals-gallery").innerHTML = "";
+    $("tab-visuals-count").classList.add("hidden");
     $("outline-reader").innerHTML = "";
     $("panel-pdf").classList.add("hidden");
+    $("panel-visuals").classList.add("hidden");
     $("panel-outline").classList.add("hidden");
     $("doc-meta-strip").classList.add("hidden");
     $("fallback-banner").classList.add("hidden");
@@ -450,6 +555,7 @@
       stopLoading(false);
       if (state.currentDoc) {
         $("panel-pdf").classList.remove("hidden");
+        $("panel-visuals").classList.remove("hidden");
         $("panel-outline").classList.remove("hidden");
       } else {
         $("preview-empty").classList.remove("hidden");
@@ -472,8 +578,13 @@
       $("doc-author").value = doc.author || "";
       $("doc-institution").value = doc.institution || "";
       $("doc-toc").checked = Boolean(doc.include_toc);
+      if (typeof doc.include_images === "boolean") $("doc-images").checked = doc.include_images;
+      if (typeof doc.include_diagrams === "boolean") $("doc-diagrams").checked = doc.include_diagrams;
+      if (typeof doc.include_charts === "boolean") $("doc-charts").checked = doc.include_charts;
+      if (doc.visual_density) $("doc-visual-density").value = doc.visual_density;
       setLanguage(doc.language);
       updateCharCounter();
+      updateEstimate();
       clearFieldErrors();
 
       displayDocument(doc);
@@ -680,10 +791,16 @@
       btn.addEventListener("click", () => setLanguage(btn.dataset.lang));
     });
 
-    // Auto-update TOC default when changing doc type
+    // Auto-update TOC default & estimate
     $("doc-type").addEventListener("change", (e) => {
       $("doc-toc").checked = TOC_DEFAULT_TYPES.has(e.target.value);
+      updateEstimate();
     });
+    ["doc-depth", "doc-visual-density", "doc-toc", "doc-images", "doc-diagrams", "doc-charts"].forEach((id) => {
+      const el = $(id);
+      if (el) el.addEventListener("change", updateEstimate);
+    });
+    updateEstimate();
 
     $("doc-description").addEventListener("input", updateCharCounter);
     updateCharCounter();

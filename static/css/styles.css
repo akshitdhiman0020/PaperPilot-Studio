@@ -1653,3 +1653,154 @@ textarea { resize: vertical; min-height: 92px; }
   .floating-card { display: none; }
   .nav-actions .status-chip { display: none; }
 }
+
+/* ── Visual PDF Options & Gallery Preview ───────────────────── */
+.visual-options-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem 0.9rem;
+  padding-top: 0.2rem;
+  margin-bottom: 0.7rem;
+}
+.toggle-wrap.compact {
+  height: 34px;
+}
+.estimate-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  background: var(--primary-soft);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  padding: 0.46rem 0.75rem;
+}
+.estimate-strip strong { color: var(--primary-hover); }
+.est-sep { color: #94a3b8; }
+
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 0.69rem;
+  font-weight: 700;
+}
+
+.visuals-gallery {
+  padding: 1.15rem;
+  background: #f4f8ff;
+  flex: 1;
+  max-height: 640px;
+  overflow-y: auto;
+}
+.visuals-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.95rem;
+}
+.vis-pill {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.26rem 0.7rem;
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+.vis-pill.photo { background: #ecfeff; border-color: #a5f3fc; color: #0e7490; }
+.vis-pill.diagram { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+.vis-pill.chart { background: #eef2ff; border-color: #c7d2fe; color: #4338ca; }
+.vis-pill.table { background: #f0fdfa; border-color: #99f6e4; color: #0f766e; }
+
+.vis-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.9rem;
+}
+.vis-card {
+  background: #fff;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: var(--shadow-xs);
+}
+.vis-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.52rem 0.85rem;
+  background: #f8fbff;
+  border-bottom: 1px solid var(--border);
+}
+.vis-fig-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+.vis-type-chip {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.16rem 0.55rem;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+.vis-type-chip.photo { background: #ecfeff; color: #0e7490; }
+.vis-type-chip.chart { background: #eef2ff; color: #4338ca; }
+.vis-type-chip.table { background: #f0fdfa; color: #0f766e; }
+.vis-thumb-wrap {
+  background: #ffffff;
+  padding: 0.65rem;
+  border-bottom: 1px solid var(--border);
+  text-align: center;
+}
+.vis-thumb-wrap img {
+  max-width: 100%;
+  max-height: 290px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+.vis-table-placeholder {
+  padding: 0.85rem;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--primary-hover);
+  background: #f0f9ff;
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+}
+.vis-card-body { padding: 0.75rem 0.9rem; }
+.vis-card-body h5 { font-size: 0.9rem; color: var(--text); margin: 0 0 0.25rem; }
+.vis-caption { font-size: 0.81rem; color: var(--text-secondary); margin-bottom: 0.3rem; }
+.vis-explain {
+  font-size: 0.79rem;
+  color: var(--text-secondary);
+  background: #f8fbff;
+  border-left: 2.5px solid var(--primary);
+  padding: 0.38rem 0.6rem;
+  border-radius: 0 6px 6px 0;
+  margin-bottom: 0.35rem;
+}
+.vis-meta-foot { font-size: 0.73rem; color: var(--text-muted); font-weight: 600; }
+.vis-credit { font-size: 0.71rem; color: var(--text-muted); margin-top: 0.25rem; }
+.vis-credit a { color: var(--primary); text-decoration: underline; }
+.visuals-empty {
+  text-align: center;
+  padding: 3rem 1.5rem;
+  color: var(--text-secondary);
+}
+.visuals-empty h4 { margin-bottom: 0.4rem; color: var(--text); }
+@media (max-width: 640px) {
+  .visual-options-grid { grid-template-columns: 1fr; }
+}

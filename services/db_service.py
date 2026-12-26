@@ -19,7 +19,7 @@ def _connect(db_path: Path = DB_PATH) -> sqlite3.Connection:
 
 
 def init_db(db_path: Path = DB_PATH) -> None:
-    """Create database tables if they do not already exist."""
+    """Create database tables and safely migrate visual-generation columns if missing."""
     with _connect(db_path) as conn:
         conn.execute(
             """
@@ -34,6 +34,10 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 institution TEXT NOT NULL DEFAULT '',
                 depth TEXT NOT NULL DEFAULT 'Standard',
                 include_toc INTEGER NOT NULL DEFAULT 1,
+                include_images INTEGER NOT NULL DEFAULT 1,
+                include_diagrams INTEGER NOT NULL DEFAULT 1,
+                include_charts INTEGER NOT NULL DEFAULT 1,
+                visual_density TEXT NOT NULL DEFAULT 'Medium',
                 source TEXT NOT NULL DEFAULT 'fallback',
                 fallback_reason TEXT NOT NULL DEFAULT '',
                 model_used TEXT NOT NULL DEFAULT '',
@@ -41,14 +45,63 @@ def init_db(db_path: Path = DB_PATH) -> None:
                 page_count INTEGER NOT NULL DEFAULT 1,
                 file_size_bytes INTEGER NOT NULL DEFAULT 0,
                 content_json TEXT NOT NULL,
+                visual_summary_json TEXT NOT NULL DEFAULT '{}',
                 created_at TEXT NOT NULL
             )
             """
         )
+        # Safe additive migration for pre-existing databases
+        existing_cols = {row["name"] for row in conn.execute("PRAGMA table_info(documents)").fetchall()}
+        migrations = {
+            "include_images": "INTEGER NOT NULL DEFAULT 1",
+            "include_diagrams": "INTEGER NOT NULL DEFAULT 1",
+            "include_charts": "INTEGER NOT NULL DEFAULT 1",
+            "visual_density": "TEXT NOT NULL DEFAULT 'Medium'",
+            "visual_summary_json": "TEXT NOT NULL DEFAULT '{}'",
+        }
+        for col, col_def in migrations.items():
+            if col not in existing_cols:
+                conn.execute(f"ALTER TABLE documents ADD COLUMN {col} {col_def}")
         conn.commit()
 
 
+def _parse_visual_summary(raw_json: Any, doc_id: int) -> dict[str, Any]:
+    default = {
+        "asset_dir": "",
+        "photos_count": 0,
+        "diagrams_count": 0,
+        "charts_count": 0,
+        "tables_count": 0,
+        "total_visuals": 0,
+        "credits": [],
+        "items": [],
+    }
+    if not raw_json:
+        return default
+    try:
+        parsed = json.loads(raw_json) if isinstance(raw_json, str) else dict(raw_json)
+    except (TypeError, json.JSONDecodeError, ValueError):
+        return default
+    if not isinstance(parsed, dict):
+        return default
+    summary = {**default, **parsed}
+    items = []
+    for item in summary.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        item_copy = dict(item)
+        fname = item_copy.get("asset_filename") or ""
+        item_copy["preview_url"] = f"/api/documents/{doc_id}/visuals/{fname}" if fname else ""
+        items.append(item_copy)
+    summary["items"] = items
+    return summary
+
+
 def _row_to_dict(row: sqlite3.Row, include_content: bool = False) -> dict[str, Any]:
+    keys = set(row.keys())
+    vs_raw = row["visual_summary_json"] if "visual_summary_json" in keys else "{}"
+    visual_summary = _parse_visual_summary(vs_raw, row["id"])
+
     data = {
         "id": row["id"],
         "title": row["title"],
@@ -60,6 +113,11 @@ def _row_to_dict(row: sqlite3.Row, include_content: bool = False) -> dict[str, A
         "institution": row["institution"],
         "depth": row["depth"],
         "include_toc": bool(row["include_toc"]),
+        "include_images": bool(row["include_images"]) if "include_images" in keys else False,
+        "include_diagrams": bool(row["include_diagrams"]) if "include_diagrams" in keys else False,
+        "include_charts": bool(row["include_charts"]) if "include_charts" in keys else False,
+        "visual_density": row["visual_density"] if "visual_density" in keys else "Medium",
+        "visual_summary": visual_summary,
         "source": row["source"],
         "fallback_reason": row["fallback_reason"],
         "model_used": row["model_used"],
@@ -81,14 +139,17 @@ def _row_to_dict(row: sqlite3.Row, include_content: bool = False) -> dict[str, A
 def create_document(record: dict[str, Any], db_path: Path = DB_PATH) -> dict[str, Any]:
     """Insert a newly generated document record and return it."""
     created_at = datetime.now(timezone.utc).isoformat()
+    visual_summary = record.get("visual_summary") or {}
     with _connect(db_path) as conn:
         cursor = conn.execute(
             """
             INSERT INTO documents (
                 title, topic, description, doc_type, language, author, institution,
-                depth, include_toc, source, fallback_reason, model_used,
-                filename, page_count, file_size_bytes, content_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                depth, include_toc, include_images, include_diagrams, include_charts,
+                visual_density, source, fallback_reason, model_used,
+                filename, page_count, file_size_bytes, content_json,
+                visual_summary_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record["title"],
@@ -100,6 +161,10 @@ def create_document(record: dict[str, Any], db_path: Path = DB_PATH) -> dict[str
                 record.get("institution", ""),
                 record.get("depth", "Standard"),
                 1 if record.get("include_toc", True) else 0,
+                1 if record.get("include_images", True) else 0,
+                1 if record.get("include_diagrams", True) else 0,
+                1 if record.get("include_charts", True) else 0,
+                record.get("visual_density", "Medium"),
                 record.get("source", "fallback"),
                 record.get("fallback_reason", ""),
                 record.get("model_used", ""),
@@ -107,6 +172,7 @@ def create_document(record: dict[str, Any], db_path: Path = DB_PATH) -> dict[str
                 int(record.get("page_count", 1)),
                 int(record.get("file_size_bytes", 0)),
                 json.dumps(record["content"], ensure_ascii=False),
+                json.dumps(visual_summary, ensure_ascii=False),
                 created_at,
             ),
         )
@@ -194,6 +260,21 @@ def get_stats(db_path: Path = DB_PATH) -> dict[str, Any]:
             ORDER BY count DESC
             """
         ).fetchall()
+        vs_rows = conn.execute("SELECT visual_summary_json FROM documents").fetchall()
+
+    total_photos = 0
+    total_diagrams = 0
+    total_charts = 0
+    total_tables = 0
+    for r in vs_rows:
+        try:
+            vs = json.loads(r["visual_summary_json"] or "{}")
+            total_photos += int(vs.get("photos_count", 0))
+            total_diagrams += int(vs.get("diagrams_count", 0))
+            total_charts += int(vs.get("charts_count", 0))
+            total_tables += int(vs.get("tables_count", 0))
+        except Exception:
+            continue
 
     return {
         "total_documents": int(totals["total_documents"] or 0),
@@ -203,5 +284,9 @@ def get_stats(db_path: Path = DB_PATH) -> dict[str, Any]:
         "fallback_generated": int(totals["fallback_generated"] or 0),
         "english_count": int(totals["english_count"] or 0),
         "hindi_count": int(totals["hindi_count"] or 0),
+        "total_photos": total_photos,
+        "total_diagrams": total_diagrams,
+        "total_charts": total_charts,
+        "total_tables": total_tables,
         "by_type": [{"doc_type": r["doc_type"], "count": int(r["count"])} for r in type_rows],
     }

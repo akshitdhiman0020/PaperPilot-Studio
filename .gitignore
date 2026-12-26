@@ -17,6 +17,7 @@ data/*.db-journal
 data/*.db-wal
 data/*.db-shm
 generated_pdfs/*.pdf
+generated_pdfs/assets/
 
 # Editor / OS
 .vscode/

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -13,6 +14,7 @@ from services.ai_service import (
     VALID_DEPTHS,
     VALID_DOC_TYPES,
     VALID_LANGUAGES,
+    VALID_VISUAL_DENSITIES,
     generate_structured_content,
     get_gemini_status,
 )
@@ -24,7 +26,7 @@ from services.db_service import (
     init_db,
     list_documents,
 )
-from services.pdf_service import OUTPUT_DIR, generate_pdf
+from services.pdf_service import ASSETS_ROOT, OUTPUT_DIR, generate_pdf
 
 load_dotenv()
 
@@ -60,6 +62,7 @@ def create_app() -> Flask:
             doc_types=VALID_DOC_TYPES,
             languages=VALID_LANGUAGES,
             depths=VALID_DEPTHS,
+            visual_densities=VALID_VISUAL_DENSITIES,
             templates=DEMO_TEMPLATES,
         )
 
@@ -107,6 +110,12 @@ def create_app() -> Flask:
         institution = str(payload.get("institution", "")).strip()
         depth = str(payload.get("depth", "Standard")).strip()
         include_toc_raw = payload.get("include_toc", None)
+        include_images = bool(payload.get("include_images", True))
+        include_diagrams = bool(payload.get("include_diagrams", True))
+        include_charts = bool(payload.get("include_charts", True))
+        visual_density = str(payload.get("visual_density", "Medium")).strip()
+        if visual_density not in VALID_VISUAL_DENSITIES:
+            visual_density = "Medium"
 
         errors: dict[str, str] = {}
         if len(title) < 3:
@@ -140,6 +149,10 @@ def create_app() -> Flask:
             "institution": institution[:120],
             "depth": depth,
             "include_toc": include_toc,
+            "include_images": include_images,
+            "include_diagrams": include_diagrams,
+            "include_charts": include_charts,
+            "visual_density": visual_density,
         }
 
         try:
@@ -155,6 +168,7 @@ def create_app() -> Flask:
                     "page_count": pdf_meta["page_count"],
                     "file_size_bytes": pdf_meta["file_size_bytes"],
                     "content": ai_result["content"],
+                    "visual_summary": pdf_meta.get("visual_summary", {}),
                 }
             )
             return jsonify({"document": record}), 201
@@ -210,6 +224,26 @@ def create_app() -> Flask:
             download_name=doc["filename"],
         )
 
+    @app.route("/api/documents/<int:doc_id>/visuals/<asset_name>", methods=["GET"])
+    def api_document_visual(doc_id: int, asset_name: str):
+        doc = get_document(doc_id, include_content=False)
+        if not doc:
+            return jsonify({"error": "Document not found."}), 404
+        asset_dir = (doc.get("visual_summary") or {}).get("asset_dir") or ""
+        safe_dir = os.path.basename(asset_dir)
+        safe_file = os.path.basename(asset_name)
+        if not safe_dir or safe_dir != asset_dir or safe_file != asset_name:
+            return jsonify({"error": "Invalid visual asset reference."}), 400
+        asset_path = (ASSETS_ROOT / safe_dir / safe_file).resolve()
+        try:
+            asset_path.relative_to(ASSETS_ROOT.resolve())
+        except ValueError:
+            return jsonify({"error": "Invalid visual asset path."}), 400
+        if not asset_path.exists():
+            return jsonify({"error": "Visual asset not found."}), 404
+        mime = "image/jpeg" if asset_path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+        return send_file(asset_path, mimetype=mime, as_attachment=False)
+
     @app.route("/api/documents/<int:doc_id>", methods=["DELETE"])
     def api_delete_document(doc_id: int):
         deleted = delete_document(doc_id)
@@ -220,6 +254,15 @@ def create_app() -> Flask:
             try:
                 pdf_path.unlink()
             except OSError:
+                pass
+        asset_dir = (deleted.get("visual_summary") or {}).get("asset_dir") or ""
+        if asset_dir and os.path.basename(asset_dir) == asset_dir:
+            target_dir = (ASSETS_ROOT / asset_dir).resolve()
+            try:
+                target_dir.relative_to(ASSETS_ROOT.resolve())
+                if target_dir.exists():
+                    shutil.rmtree(target_dir, ignore_errors=True)
+            except ValueError:
                 pass
         return jsonify({"deleted": True, "id": doc_id})
 

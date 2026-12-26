@@ -28,6 +28,14 @@ VALID_LANGUAGES = ["English", "Hindi"]
 
 VALID_DEPTHS = ["Concise", "Standard", "Comprehensive"]
 
+VALID_VISUAL_DENSITIES = ["Low", "Medium", "High"]
+
+VISUAL_CAPS = {
+    "Low": {"photos": 1, "diagrams": 1, "charts": 1, "tables": 1},
+    "Medium": {"photos": 2, "diagrams": 3, "charts": 2, "tables": 2},
+    "High": {"photos": 4, "diagrams": 4, "charts": 3, "tables": 2},
+}
+
 DEMO_TEMPLATES: list[dict[str, Any]] = [
     {
         "id": "ai-healthcare-report",
@@ -115,10 +123,12 @@ def get_gemini_status() -> dict[str, Any]:
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     model = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
     configured = api_key.lower() not in PLACEHOLDER_KEYS and len(api_key) >= 12
+    unsplash_key = (os.getenv("UNSPLASH_ACCESS_KEY") or "").strip()
     return {
         "configured": configured,
         "model": model,
         "mode": "live" if configured else "fallback",
+        "unsplash_configured": len(unsplash_key) >= 8 and unsplash_key.lower() not in PLACEHOLDER_KEYS,
     }
 
 
@@ -155,12 +165,208 @@ def _ensure_str_list(value: Any, min_items: int = 0, fallback: list[str] | None 
     return items
 
 
+def _normalize_table(raw_table: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_table, dict):
+        return None
+    headers = [_ensure_str(h) for h in (raw_table.get("headers") or []) if _ensure_str(h)][:6]
+    rows: list[list[str]] = []
+    for r in (raw_table.get("rows") or []):
+        if isinstance(r, list):
+            cells = [_ensure_str(c) for c in r[: len(headers)]]
+            if any(cells):
+                while len(cells) < len(headers):
+                    cells.append("—")
+                rows.append(cells)
+    if len(headers) < 2 or len(rows) < 2:
+        return None
+    return {
+        "title": _ensure_str(raw_table.get("title"), "Comparison Table"),
+        "headers": headers,
+        "rows": rows[:8],
+        "caption": _ensure_str(raw_table.get("caption"), ""),
+        "explanation": _ensure_str(raw_table.get("explanation"), ""),
+    }
+
+
+def _normalize_diagram(raw_diag: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_diag, dict):
+        return None
+    dtype = _ensure_str(raw_diag.get("type"), "flowchart").lower().replace("-", "_").replace(" ", "_")
+    title = _ensure_str(raw_diag.get("title"))
+    if not title:
+        return None
+
+    has_content = False
+    if isinstance(raw_diag.get("nodes"), list) and len(raw_diag["nodes"]) >= 2:
+        has_content = True
+    elif isinstance(raw_diag.get("layers"), list) and len(raw_diag["layers"]) >= 2:
+        has_content = True
+    elif isinstance(raw_diag.get("entities"), list) and len(raw_diag["entities"]) >= 2:
+        has_content = True
+    elif isinstance(raw_diag.get("branches"), list) and len(raw_diag["branches"]) >= 2:
+        has_content = True
+    if not has_content:
+        return None
+
+    return {
+        "type": dtype,
+        "title": title,
+        "subtitle": _ensure_str(raw_diag.get("subtitle"), ""),
+        "center": _ensure_str(raw_diag.get("center"), title),
+        "nodes": raw_diag.get("nodes") if isinstance(raw_diag.get("nodes"), list) else [],
+        "edges": raw_diag.get("edges") if isinstance(raw_diag.get("edges"), list) else [],
+        "layers": raw_diag.get("layers") if isinstance(raw_diag.get("layers"), list) else [],
+        "entities": raw_diag.get("entities") if isinstance(raw_diag.get("entities"), list) else [],
+        "relationships": raw_diag.get("relationships") if isinstance(raw_diag.get("relationships"), list) else [],
+        "branches": raw_diag.get("branches") if isinstance(raw_diag.get("branches"), list) else [],
+        "caption": _ensure_str(raw_diag.get("caption"), f"Diagram: {title}"),
+        "explanation": _ensure_str(raw_diag.get("explanation"), ""),
+    }
+
+
+def _normalize_chart(raw_chart: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_chart, dict):
+        return None
+    title = _ensure_str(raw_chart.get("title"))
+    ctype = _ensure_str(raw_chart.get("type"), "bar").lower().replace("-", "_").replace(" ", "_")
+    labels = [_ensure_str(l) for l in (raw_chart.get("labels") or []) if _ensure_str(l)]
+    if not title or len(labels) < 2:
+        return None
+
+    values = raw_chart.get("values") if isinstance(raw_chart.get("values"), list) else []
+    series = raw_chart.get("series") if isinstance(raw_chart.get("series"), list) else []
+    if not values and not series:
+        return None
+    return {
+        "type": ctype,
+        "title": title,
+        "labels": labels[:8],
+        "values": values[:8],
+        "series": series[:3],
+        "unit": _ensure_str(raw_chart.get("unit"), ""),
+        "y_label": _ensure_str(raw_chart.get("y_label"), ""),
+        "caption": _ensure_str(raw_chart.get("caption"), f"Chart: {title}"),
+        "explanation": _ensure_str(raw_chart.get("explanation"), ""),
+        "is_illustrative": bool(raw_chart.get("is_illustrative", True)),
+    }
+
+
+def _normalize_photo(raw_photo: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_photo, dict):
+        return None
+    query = _ensure_str(raw_photo.get("query") or raw_photo.get("keywords"))
+    if len(query) < 3:
+        return None
+    return {
+        "query": query[:120],
+        "caption": _ensure_str(raw_photo.get("caption"), query.title()),
+        "explanation": _ensure_str(raw_photo.get("explanation"), ""),
+    }
+
+
+def _synthesize_diagrams_from_content(content: dict[str, Any], params: dict[str, Any]) -> None:
+    """
+    If include_diagrams is enabled but the AI returned zero valid diagram specs,
+    derive meaningful, content-specific diagrams directly from the generated chapters
+    and subsections (never hardcoded/unrelated).
+    """
+    if not params.get("include_diagrams", True):
+        return
+    sections = content.get("sections") or []
+    if not sections:
+        return
+    existing = sum(1 for s in sections if s.get("diagram"))
+    if existing >= 1:
+        return
+
+    is_hindi = params.get("language") == "Hindi"
+    # Diagram 1: Mind map built dynamically from actual chapter headings & subheadings
+    branches = []
+    for sec in sections[:5]:
+        children = [
+            re.sub(r"^\d+[\.\)]\s*", "", str(sub.get("subheading", "")).strip())[:24]
+            for sub in (sec.get("subsections") or [])[:3]
+            if sub.get("subheading")
+        ]
+        branches.append(
+            {
+                "label": str(sec.get("heading", ""))[:26],
+                "children": children,
+            }
+        )
+    if len(branches) >= 2:
+        sections[0]["diagram"] = _normalize_diagram(
+            {
+                "type": "mind_map",
+                "title": f"{params['title'][:36]} — {'संरचना मानचित्र' if is_hindi else 'Concept Map'}",
+                "center": params["title"][:28],
+                "branches": branches,
+                "caption": (
+                    f"{params['title']} के अध्यायों और उप-विषयों का वैचारिक मानचित्र।"
+                    if is_hindi
+                    else f"Conceptual overview mapping the chapters and key subtopics of {params['title']}."
+                ),
+                "explanation": (
+                    "यह आरेख इस दस्तावेज़ के प्रमुख अध्यायों और उनके मुख्य उप-विषयों के आपसी संबंध को दर्शाता है।"
+                    if is_hindi
+                    else "This mind map visualizes how the main chapters and subtopics in this document connect into a unified framework."
+                ),
+            }
+        )
+
+    # Diagram 2: Process / Workflow built from actual chapter progression
+    if len(sections) >= 2:
+        nodes = []
+        for idx, sec in enumerate(sections[:5]):
+            sub_note = ""
+            subs = sec.get("subsections") or []
+            if subs and subs[0].get("subheading"):
+                sub_note = str(subs[0]["subheading"])[:28]
+            nodes.append(
+                {
+                    "id": f"ch{idx+1}",
+                    "label": str(sec.get("heading", f"Stage {idx+1}"))[:24],
+                    "note": sub_note,
+                    "type": "start" if idx == 0 else ("end" if idx == len(sections[:5]) - 1 else "process"),
+                }
+            )
+        target_sec = sections[1] if len(sections) > 1 else sections[0]
+        target_sec["diagram"] = _normalize_diagram(
+            {
+                "type": "process",
+                "title": "प्रमुख चरण एवं प्रवाह" if is_hindi else f"{params['topic'][:32]}: Structured Flow",
+                "nodes": nodes,
+                "edges": [],
+                "caption": (
+                    f"{params['topic']} के अध्ययन एवं कार्यान्वयन का क्रमिक प्रवाह।"
+                    if is_hindi
+                    else f"Sequential progression across the chapters covering {params['topic']}."
+                ),
+                "explanation": (
+                    "यह प्रक्रिया आरेख प्रत्येक अध्याय की क्रमबद्ध भूमिका और प्रवाह को स्पष्ट करता है।"
+                    if is_hindi
+                    else "This process diagram outlines the step-by-step sequence from foundational concepts through execution and evaluation."
+                ),
+            }
+        )
+
+
 def _normalize_content(raw: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
-    """Normalize and validate structured content so the PDF engine always has clean input."""
+    """Normalize and validate structured content & visual plans so the PDF engine stays safe."""
     language = params["language"]
     title = params["title"]
     topic = params["topic"]
     is_hindi = language == "Hindi"
+    density = params.get("visual_density", "Medium")
+    caps = VISUAL_CAPS.get(density, VISUAL_CAPS["Medium"])
+    allow_photos = bool(params.get("include_images", True))
+    allow_diagrams = bool(params.get("include_diagrams", True))
+    allow_charts = bool(params.get("include_charts", True))
+
+    photo_used = 0
+    diag_used = 0
+    chart_used = 0
+    table_used = 0
 
     default_subtitle = (
         f"{topic} पर संरचित {params['doc_type']}"
@@ -220,12 +426,44 @@ def _normalize_content(raw: dict[str, Any], params: dict[str, Any]) -> dict[str,
                         "example": example,
                     }
                 )
+
+        # Visual specs attached to this section (support both nested `visual` and direct keys)
+        sec_photo = None
+        sec_diagram = None
+        sec_chart = None
+        sec_table = None
+
+        if allow_photos and photo_used < caps["photos"]:
+            p = _normalize_photo(sec.get("photo"))
+            if p:
+                sec_photo = p
+                photo_used += 1
+        if allow_diagrams and diag_used < caps["diagrams"]:
+            d = _normalize_diagram(sec.get("diagram"))
+            if d:
+                sec_diagram = d
+                diag_used += 1
+        if allow_charts and chart_used < caps["charts"]:
+            c = _normalize_chart(sec.get("chart"))
+            if c:
+                sec_chart = c
+                chart_used += 1
+        if table_used < caps["tables"]:
+            t = _normalize_table(sec.get("table"))
+            if t:
+                sec_table = t
+                table_used += 1
+
         if subsections or overview:
             sections.append(
                 {
                     "heading": heading,
                     "overview": overview,
                     "subsections": subsections,
+                    "photo": sec_photo,
+                    "diagram": sec_diagram,
+                    "chart": sec_chart,
+                    "table": sec_table,
                     "summary_note": _ensure_str(sec.get("summary_note"), ""),
                 }
             )
@@ -252,10 +490,15 @@ def _normalize_content(raw: dict[str, Any], params: dict[str, Any]) -> dict[str,
         "6-8 मिनट" if is_hindi else "6–8 min read",
     )
 
+    cover_photo = None
+    if allow_photos:
+        cover_photo = _normalize_photo(raw.get("cover_photo"))
+
     return {
         "subtitle": _ensure_str(raw.get("subtitle"), default_subtitle),
         "executive_summary": _ensure_str(raw.get("executive_summary"), default_exec),
         "estimated_reading_time": reading_time,
+        "cover_photo": cover_photo,
         "introduction": introduction,
         "sections": sections,
         "conclusion": conclusion,
@@ -287,19 +530,60 @@ def _extract_focus_terms(text: str, limit: int = 4) -> list[str]:
 
 def _build_prompt(params: dict[str, Any]) -> str:
     depth_guide = {
-        "Concise": "2 main sections, 2 subsections each, crisp and focused paragraphs.",
-        "Standard": "3 to 4 main sections, 2 subsections each, rich explanations and concrete examples.",
-        "Comprehensive": "4 to 5 main sections, 2 to 3 subsections each, in-depth analysis, metrics/scenarios, and thorough examples.",
-    }.get(params["depth"], "3 to 4 main sections, 2 subsections each.")
+        "Concise": "2 to 3 main chapters, 2 subsections each, crisp and focused paragraphs.",
+        "Standard": "3 to 4 main chapters, 2 subsections each, rich explanations and concrete examples.",
+        "Comprehensive": "4 to 5 main chapters, 2 to 3 subsections each, in-depth analysis and thorough examples.",
+    }.get(params["depth"], "3 to 4 main chapters, 2 subsections each.")
+
+    density = params.get("visual_density", "Medium")
+    caps = VISUAL_CAPS.get(density, VISUAL_CAPS["Medium"])
+    allow_photos = bool(params.get("include_images", True))
+    allow_diagrams = bool(params.get("include_diagrams", True))
+    allow_charts = bool(params.get("include_charts", True))
 
     lang_rule = (
-        "Write ALL text values strictly in natural, grammatically accurate Hindi (Devanagari script). Keep JSON keys in English."
+        "Write ALL text values (headings, body, captions, explanations, table cells, diagram labels, chart labels) strictly in natural Hindi (Devanagari script). Keep JSON keys AND photo.query strictly in concise English so Wikimedia Commons photo search succeeds."
         if params["language"] == "Hindi"
         else "Write ALL text values in polished, publication-grade English."
     )
 
+    visual_rules = []
+    if allow_photos:
+        visual_rules.append(
+            f"- Photos: Include a `cover_photo` AND up to {caps['photos']} section `photo` specs using concise, literal 2-3 word ENGLISH Wikimedia Commons photographic search queries (e.g., 'hospital MRI scanner', 'server room racks', 'cybersecurity computer', 'city traffic intersection'). Keep queries short and concrete (real physical objects/scenes) so photos match reliably. Do NOT include URLs or words like 'diagram', 'logo', 'icon'."
+        )
+    else:
+        visual_rules.append("- Photos: Set `photo` to null on all sections and omit `cover_photo`.")
+
+    if allow_diagrams:
+        min_diags = 1 if density == "Low" else (2 if density == "Medium" else 3)
+        visual_rules.append(
+            f"- Diagrams: You MUST include {min_diags} to {caps['diagrams']} diverse, topic-specific `diagram` specs distributed across chapters (pick the BEST type for each chapter — e.g., DBMS: `architecture` + `er_diagram` + `flowchart`; AI: `architecture` + `flowchart` + `mind_map`; Cybersecurity: `architecture` + `process` + `dfd`). Supported types:\n"
+            '  * `architecture` (use `layers`: [{"name": "...", "items": ["...", "..."]}])\n'
+            '  * `flowchart` or `process` (use `nodes`: [{"id": "n1", "label": "...", "note": "...", "type": "start|process|decision|end"}], `edges`: [{"from": "n1", "to": "n2", "label": "..."}])\n'
+            '  * `block_diagram` or `dfd` (use `nodes` with types `entity|process|store` for DFD, plus `edges`)\n'
+            '  * `er_diagram` (use `entities`: [{"name": "...", "attributes": ["PK id", "name", "FK ref_id"]}], `relationships`: [{"from": "...", "to": "...", "label": "...", "cardinality": "1:N"}])\n'
+            '  * `mind_map` (use `center` and `branches`: [{"label": "...", "children": ["...", "..."]}])\n'
+            '  * `conceptual` (use `nodes` and `edges`)'
+        )
+    else:
+        visual_rules.append("- Diagrams: Set `diagram` to null on all sections.")
+
+    if allow_charts:
+        visual_rules.append(
+            f"- Charts: Include up to {caps['charts']} meaningful `chart` specs (`bar`, `pie`, or `line`) with numeric `values` matching `labels` length. For `line` charts you may provide `series`: [{{\"name\": \"...\", \"values\": [...]}}]. Mark `is_illustrative`: true when figures represent educational/illustrative estimates rather than cited empirical datasets, and explain that clearly in `explanation`."
+        )
+    else:
+        visual_rules.append("- Charts: Set `chart` to null on all sections.")
+
+    visual_rules.append(
+        f"- Tables: Include up to {caps['tables']} concise comparative `table` specs (`title`, `headers`, `rows`, `caption`, `explanation`) where structured comparisons improve clarity."
+    )
+
+    visual_block = "\n".join(visual_rules)
+
     return f"""
-You are a senior academic and technical author creating a publication-ready {params['doc_type']}.
+You are a senior academic author, AI systems architect, and visual document designer creating a publication-ready {params['doc_type']}.
 
 Document Requirements:
 - Title: {params['title']}
@@ -308,25 +592,30 @@ Document Requirements:
 - Document Type: {params['doc_type']}
 - Language: {params['language']}
 - Depth Target: {params['depth']} ({depth_guide})
+- Visual Density: {density}
 
-Instructions:
+Rules:
 1. {lang_rule}
-2. Tailor tone specifically for a {params['doc_type']}.
-3. Do NOT repeat boilerplate; deliver authentic, accurate, well-structured content with concrete real-world examples.
-4. Return ONLY a valid JSON object matching this exact schema (no markdown fences, no commentary):
+2. NEVER invent fake URLs, fake image links, or fake empirical citations.
+3. Every visual (`photo`, `diagram`, `chart`, `table`) MUST include a concise `caption` and a clear 1-2 sentence `explanation` interpreting what the reader learns from it.
+4. Keep diagram/chart labels short (2-4 words) so they fit cleanly with zero overlap.
+5. Visual Planning Rules:
+{visual_block}
+6. Return ONLY a valid JSON object matching this exact schema (no markdown fences, no commentary):
 
 {{
   "subtitle": "Concise compelling subtitle",
   "executive_summary": "2-3 sentence high-impact overview",
-  "estimated_reading_time": "e.g., 7 min read",
+  "estimated_reading_time": "e.g., 8 min read",
+  "cover_photo": {{"query": "2-4 word English photo keyword", "caption": "...", "explanation": "..."}},
   "introduction": [
     "Paragraph 1 introducing the context and importance.",
-    "Paragraph 2 outlining the scope and structure of this document."
+    "Paragraph 2 outlining scope, structure, and key visual walkthroughs."
   ],
   "sections": [
     {{
-      "heading": "Main Section Title (without numbering)",
-      "overview": "1-2 sentence section lead-in.",
+      "heading": "Main Chapter Title (without numbering)",
+      "overview": "1-2 sentence chapter lead-in.",
       "subsections": [
         {{
           "subheading": "Subheading Title (without numbering)",
@@ -338,26 +627,32 @@ Instructions:
           ],
           "example": {{
             "title": "Short descriptive example title",
-            "content": "Concrete real-world example, scenario, calculation, or mini case study."
+            "content": "Concrete real-world example, scenario, or mini case study."
           }}
         }}
       ],
-      "summary_note": "One-sentence takeaway for this section."
+      "photo": {{"query": "short English photo keywords", "caption": "Short caption", "explanation": "1-2 sentences explaining the visual."}},
+      "diagram": {{
+        "type": "architecture | flowchart | process | block_diagram | dfd | er_diagram | mind_map | conceptual",
+        "title": "Descriptive Diagram Title",
+        "layers": [{{"name": "Layer 1", "items": ["Item A", "Item B"]}}],
+        "nodes": [{{"id": "n1", "label": "Step 1", "note": "brief", "type": "start|process|decision|end"}}],
+        "edges": [{{"from": "n1", "to": "n2", "label": "data"}}],
+        "caption": "Short figure caption",
+        "explanation": "1-2 sentences explaining what this diagram illustrates."
+      }},
+      "chart": null,
+      "table": null,
+      "summary_note": "One-sentence takeaway for this chapter."
     }}
   ],
   "conclusion": [
-    "Paragraph 1 synthesizing the main findings.",
-    "Paragraph 2 providing forward-looking recommendations or next steps."
+    "Paragraph 1 synthesizing main findings.",
+    "Paragraph 2 providing actionable recommendations."
   ],
-  "key_takeaways": [
-    "Takeaway 1",
-    "Takeaway 2",
-    "Takeaway 3",
-    "Takeaway 4"
-  ],
+  "key_takeaways": ["Takeaway 1", "Takeaway 2", "Takeaway 3", "Takeaway 4"],
   "references": [
-    "Author/Org (Year). Title of relevant book, paper, or standard.",
-    "Author/Org (Year). Title of authoritative guide or report."
+    "Real well-known Author/Organization (Year). Standard reference, textbook, or framework title."
   ]
 }}
 """.strip()
@@ -875,11 +1170,110 @@ def _generate_hindi_fallback(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _attach_fallback_visuals(content: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+    """Attach meaningful topic-aware diagram, chart, table & photo search specs for fallback mode."""
+    topic = params["topic"]
+    is_hindi = params["language"] == "Hindi"
+    sections = content.get("sections") or []
+    allow_photos = bool(params.get("include_images", True))
+    allow_diagrams = bool(params.get("include_diagrams", True))
+    allow_charts = bool(params.get("include_charts", True))
+
+    if allow_photos and sections:
+        words = _extract_focus_terms(f"{params['title']} {topic}", limit=3)
+        eng_query = " ".join(words) if words else "university library research"
+        sections[0]["photo"] = {
+            "query": eng_query,
+            "caption": f"{topic} से संबंधित संदर्भ चित्र" if is_hindi else f"Reference scene illustrating {topic}",
+            "explanation": (
+                "यह चित्र विषय के व्यावहारिक संदर्भ को समझने में सहायता करता है।"
+                if is_hindi
+                else f"A real-world photograph retrieved from Wikimedia Commons illustrating key context for {topic}."
+            ),
+        }
+
+    if allow_diagrams and sections:
+        sections[0]["diagram"] = {
+            "type": "mind_map",
+            "title": f"{topic} अवधारणा मानचित्र" if is_hindi else f"{topic}: Conceptual Overview",
+            "center": params["title"][:28],
+            "branches": [
+                {"label": "मूल सिद्धांत" if is_hindi else "Core Foundations", "children": ["परिभाषा" if is_hindi else "Definitions", "मानक" if is_hindi else "Standards"]},
+                {"label": "संरचना" if is_hindi else "Architecture", "children": ["इनपुट" if is_hindi else "Inputs", "प्रोसेसिंग" if is_hindi else "Processing"]},
+                {"label": "उपयोग" if is_hindi else "Applications", "children": ["उद्योग" if is_hindi else "Industry", "शिक्षा" if is_hindi else "Education"]},
+                {"label": "मूल्यांकन" if is_hindi else "Impact & Metrics", "children": ["गति" if is_hindi else "Efficiency", "गुणवत्ता" if is_hindi else "Quality"]},
+            ],
+            "caption": f"{topic} के प्रमुख आयामों का वैचारिक मानचित्र" if is_hindi else f"Conceptual mind map organizing the core pillars of {topic}.",
+            "explanation": (
+                "यह मानचित्र मुख्य विषय से जुड़े चारों महत्वपूर्ण क्षेत्रों के आपसी संबंध को दर्शाता है।"
+                if is_hindi
+                else "This mind map connects the foundational concepts, system structure, applied domains, and evaluation metrics discussed in this chapter."
+            ),
+        }
+        if len(sections) >= 2:
+            sections[1]["diagram"] = {
+                "type": "flowchart",
+                "title": "कार्यान्वयन कार्यप्रवाह" if is_hindi else "Implementation Workflow",
+                "nodes": [
+                    {"id": "s1", "label": "आवश्यकता" if is_hindi else "Requirements", "type": "start"},
+                    {"id": "s2", "label": "डिज़ाइन" if is_hindi else "System Design", "type": "process"},
+                    {"id": "s3", "label": "कार्यान्वयन" if is_hindi else "Execution", "type": "process"},
+                    {"id": "s4", "label": "परीक्षण" if is_hindi else "Validation", "type": "decision"},
+                    {"id": "s5", "label": "समीक्षा" if is_hindi else "Continuous Review", "type": "end"},
+                ],
+                "edges": [],
+                "caption": "चरणबद्ध कार्यान्वयन प्रक्रिया आरेख" if is_hindi else "Step-by-step workflow from requirements discovery to continuous review.",
+                "explanation": (
+                    "यह प्रवाह आरेख प्रत्येक चरण के क्रम और सत्यापन बिंदु को स्पष्ट करता है।"
+                    if is_hindi
+                    else "This flowchart illustrates the end-to-end delivery lifecycle with a dedicated validation gate prior to ongoing review."
+                ),
+            }
+
+    if allow_charts and len(sections) >= 3:
+        sections[2]["chart"] = {
+            "type": "bar",
+            "title": "अनुमानित प्रभाव संकेतक (उदाहरणात्मक)" if is_hindi else "Illustrative Impact Comparison",
+            "labels": ["दक्षता" if is_hindi else "Efficiency", "सटीकता" if is_hindi else "Accuracy", "समय बचत" if is_hindi else "Time Saved", "स्केलेबिलिटी" if is_hindi else "Scalability"],
+            "values": [78, 86, 62, 81],
+            "unit": "%",
+            "y_label": "Score (%)",
+            "is_illustrative": True,
+            "caption": "संरचित दृष्टिकोण के उदाहरणात्मक लाभ" if is_hindi else "Illustrative improvement index across core performance dimensions.",
+            "explanation": (
+                "ये मान शैक्षिक उदाहरण के रूप में दर्शाए गए हैं जो व्यवस्थित कार्यान्वयन के संभावित प्रभाव को दिखाते हैं।"
+                if is_hindi
+                else "These illustrative educational estimates demonstrate typical relative gains across efficiency, accuracy, time savings, and scalability."
+            ),
+        }
+
+    if len(sections) >= 2:
+        sections[1]["table"] = {
+            "title": "तुलनात्मक सारांश तालिका" if is_hindi else "Structured Approach Comparison",
+            "headers": ["आयाम" if is_hindi else "Dimension", "पारंपरिक" if is_hindi else "Ad-Hoc Approach", "संरचित" if is_hindi else "Structured Framework"],
+            "rows": [
+                ["योजना" if is_hindi else "Planning", "अस्पष्ट लक्ष्य" if is_hindi else "Informal scope", "स्पष्ट मापदंड" if is_hindi else "Defined milestones"],
+                ["गुणवत्ता" if is_hindi else "Quality", "त्रुटि की संभावना" if is_hindi else "Variable consistency", "सत्यापित जांच" if is_hindi else "Validated checklists"],
+                ["गति" if is_hindi else "Speed", "दोहराव अधिक" if is_hindi else "Frequent rework", "तेज़ पुनरावृत्ति" if is_hindi else "Repeatable delivery"],
+            ],
+            "caption": "पारंपरिक बनाम संरचित कार्यप्रणाली" if is_hindi else "Comparison of informal ad-hoc work versus a structured framework.",
+            "explanation": (
+                "यह तालिका प्रमुख मानकों पर दोनों पद्धतियों के अंतर को स्पष्ट रूप से प्रस्तुत करती है।"
+                if is_hindi
+                else "This table highlights how structured documentation and checkpoints reduce rework while improving consistency."
+            ),
+        }
+
+    return _normalize_content(content, params)
+
+
 def generate_fallback_content(params: dict[str, Any]) -> dict[str, Any]:
     """Return high-quality structured fallback content tailored to user input."""
     if params["language"] == "Hindi":
-        return _generate_hindi_fallback(params)
-    return _generate_english_fallback(params)
+        raw = _generate_hindi_fallback(params)
+    else:
+        raw = _generate_english_fallback(params)
+    return _attach_fallback_visuals(raw, params)
 
 
 def generate_structured_content(params: dict[str, Any]) -> dict[str, Any]:
@@ -932,8 +1326,8 @@ def generate_structured_content(params: dict[str, Any]) -> dict[str, Any]:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
-                    temperature=0.55,
-                    max_output_tokens=4096,
+                    temperature=0.5,
+                    max_output_tokens=8192,
                 ),
             )
             raw_text = getattr(response, "text", None)
@@ -942,6 +1336,7 @@ def generate_structured_content(params: dict[str, Any]) -> dict[str, Any]:
 
             parsed = _extract_json_block(raw_text)
             normalized = _normalize_content(parsed, params)
+            _synthesize_diagrams_from_content(normalized, params)
             return {
                 "content": normalized,
                 "source": "gemini",
