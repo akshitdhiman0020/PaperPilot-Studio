@@ -1,0 +1,25 @@
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Local runtime data & generated output
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+generated_pdfs/*.pdf
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

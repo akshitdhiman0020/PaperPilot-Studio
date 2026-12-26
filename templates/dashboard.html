@@ -1,0 +1,495 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — PaperPilot{% endblock %}
+{% block body_class %}dashboard-body{% endblock %}
+
+{% block body %}
+<div class="app-shell">
+  <!-- Mobile Sidebar Backdrop -->
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <!-- Sidebar Navigation -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <a href="{{ url_for('landing') }}" class="brand-mark">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <path d="M9 15l2 2 4-4"/>
+          </svg>
+        </span>
+        <span class="brand-text">Paper<strong>Pilot</strong></span>
+      </a>
+      <button class="icon-btn mobile-only" id="sidebar-close" aria-label="Close sidebar">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+
+    <nav class="sidebar-nav" aria-label="Dashboard navigation">
+      <div class="nav-group-label">Workspace</div>
+      <button class="nav-item active" data-view="create">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        <span>Create PDF</span>
+      </button>
+      <button class="nav-item" data-view="overview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+        <span>Overview</span>
+      </button>
+      <button class="nav-item" data-view="library">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>Document Library</span>
+        <span class="nav-count" id="sidebar-doc-count">0</span>
+      </button>
+      <button class="nav-item" data-view="templates">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+        <span>Quick Templates</span>
+      </button>
+
+      <div class="nav-group-label" style="margin-top: 1.5rem;">Navigation</div>
+      <a class="nav-item" href="{{ url_for('landing') }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        <span>Back to Landing</span>
+      </a>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="ai-status-card {{ 'live' if ai_status.configured else 'fallback' }}" id="sidebar-ai-card">
+        <div class="ai-status-head">
+          <span class="status-dot"></span>
+          <strong>{{ 'Gemini API Connected' if ai_status.configured else 'Smart Fallback Mode' }}</strong>
+        </div>
+        <p id="sidebar-ai-desc">
+          {% if ai_status.configured %}
+            Live generation active via <code>{{ ai_status.model }}</code>.
+          {% else %}
+            Add <code>GEMINI_API_KEY</code> in <code>.env</code> for live AI. Built-in bilingual generator is active.
+          {% endif %}
+        </p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Content Area -->
+  <div class="main-area">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="icon-btn mobile-only" id="sidebar-open" aria-label="Open menu">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div>
+          <h1 class="page-heading" id="page-heading">PaperPilot Studio</h1>
+          <p class="page-subheading" id="page-subheading">Describe your topic and generate a professionally formatted PDF.</p>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <span class="status-chip {{ 'status-live' if ai_status.configured else 'status-fallback' }}" id="topbar-ai-chip">
+          <span class="status-dot"></span>
+          {{ 'Gemini Live' if ai_status.configured else 'Fallback Mode' }}
+        </span>
+        <button class="btn btn-secondary btn-sm" id="btn-jump-templates" type="button">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.09 6.26L20.5 10l-6.41 1.74L12 18l-2.09-6.26L3.5 10l6.41-1.74L12 2z"/></svg>
+          Load Sample
+        </button>
+      </div>
+    </header>
+
+    <!-- View Container -->
+    <main class="workspace-content">
+      <!-- ── CREATE PDF VIEW ──────────────────────────────────── -->
+      <section class="view-section active" id="view-create">
+        <!-- Mini KPI Strip -->
+        <div class="kpi-strip">
+          <div class="kpi-mini-card">
+            <div class="kpi-icon blue">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            </div>
+            <div>
+              <span class="kpi-label">Documents Created</span>
+              <strong class="kpi-val" id="kpi-total-docs">0</strong>
+            </div>
+          </div>
+          <div class="kpi-mini-card">
+            <div class="kpi-icon sky">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            </div>
+            <div>
+              <span class="kpi-label">Total Pages Built</span>
+              <strong class="kpi-val" id="kpi-total-pages">0</strong>
+            </div>
+          </div>
+          <div class="kpi-mini-card">
+            <div class="kpi-icon indigo">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.09 6.26L20.5 10l-6.41 1.74L12 18l-2.09-6.26L3.5 10l6.41-1.74L12 2z"/></svg>
+            </div>
+            <div>
+              <span class="kpi-label">Gemini Live Docs</span>
+              <strong class="kpi-val" id="kpi-ai-docs">0</strong>
+            </div>
+          </div>
+          <div class="kpi-mini-card">
+            <div class="kpi-icon teal">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            </div>
+            <div>
+              <span class="kpi-label">EN / Hindi Split</span>
+              <strong class="kpi-val" id="kpi-lang-split">0 / 0</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="studio-grid">
+          <!-- Left Pane: Input Form -->
+          <div class="card form-card">
+            <div class="card-header">
+              <div>
+                <h2>Document Configuration</h2>
+                <p>Fill in the details below to generate structured content and compile your PDF.</p>
+              </div>
+              <button type="button" class="btn-text" id="btn-quick-fill">Auto-fill demo</button>
+            </div>
+
+            <form id="pdf-form" novalidate>
+              <div class="form-group">
+                <label for="doc-title">Document Title <span class="req">*</span></label>
+                <input type="text" id="doc-title" name="title" maxlength="160" placeholder="e.g., Artificial Intelligence in Modern Healthcare" required />
+                <span class="field-error" id="err-title"></span>
+              </div>
+
+              <div class="form-group">
+                <label for="doc-topic">Topic <span class="req">*</span></label>
+                <input type="text" id="doc-topic" name="topic" maxlength="220" placeholder="e.g., Diagnostic AI, Predictive Analytics & Clinical Workflows" required />
+                <span class="field-error" id="err-topic"></span>
+              </div>
+
+              <div class="form-group">
+                <div class="label-row">
+                  <label for="doc-description">Description / Scope <span class="req">*</span></label>
+                  <span class="char-counter" id="desc-counter">0 / 2000</span>
+                </div>
+                <textarea id="doc-description" name="description" rows="4" maxlength="2000" placeholder="Explain what sections, angle, target audience, or examples the document should cover..." required></textarea>
+                <span class="field-error" id="err-description"></span>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="doc-type">Document Type <span class="req">*</span></label>
+                  <select id="doc-type" name="doc_type">
+                    {% for dt in doc_types %}
+                    <option value="{{ dt }}" {{ 'selected' if dt == 'Report' else '' }}>{{ dt }}</option>
+                    {% endfor %}
+                  </select>
+                  <span class="field-error" id="err-doc_type"></span>
+                </div>
+
+                <div class="form-group">
+                  <label>Language <span class="req">*</span></label>
+                  <div class="segmented-control" role="radiogroup" aria-label="Document Language">
+                    {% for lang in languages %}
+                    <button type="button" class="seg-btn {{ 'active' if lang == 'English' else '' }}" data-lang="{{ lang }}" role="radio" aria-checked="{{ 'true' if lang == 'English' else 'false' }}">
+                      {{ 'English' if lang == 'English' else 'हिंदी (Hindi)' }}
+                    </button>
+                    {% endfor %}
+                  </div>
+                  <input type="hidden" id="doc-language" name="language" value="English" />
+                </div>
+              </div>
+
+              <!-- Optional Details Accordion -->
+              <details class="optional-details" open>
+                <summary>
+                  <span>Cover Page &amp; Formatting Options</span>
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                </summary>
+                <div class="optional-body">
+                  <div class="form-row-2">
+                    <div class="form-group">
+                      <label for="doc-author">Author / Student Name</label>
+                      <input type="text" id="doc-author" name="author" maxlength="100" placeholder="Optional (shown on cover)" />
+                    </div>
+                    <div class="form-group">
+                      <label for="doc-institution">Institution / Organization</label>
+                      <input type="text" id="doc-institution" name="institution" maxlength="120" placeholder="Optional (shown on cover)" />
+                    </div>
+                  </div>
+                  <div class="form-row-2 align-center">
+                    <div class="form-group" style="margin-bottom:0;">
+                      <label for="doc-depth">Content Depth</label>
+                      <select id="doc-depth" name="depth">
+                        {% for d in depths %}
+                        <option value="{{ d }}" {{ 'selected' if d == 'Standard' else '' }}>{{ d }}</option>
+                        {% endfor %}
+                      </select>
+                    </div>
+                    <label class="toggle-wrap" for="doc-toc">
+                      <input type="checkbox" id="doc-toc" name="include_toc" checked />
+                      <span class="toggle-slider"></span>
+                      <span class="toggle-label">Include Table of Contents</span>
+                    </label>
+                  </div>
+                </div>
+              </details>
+
+              <div class="form-alert error hidden" id="form-error-banner" role="alert"></div>
+
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-generate" id="btn-generate">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 2l2.09 6.26L20.5 10l-6.41 1.74L12 18l-2.09-6.26L3.5 10l6.41-1.74L12 2z"/></svg>
+                  <span>Generate PDF</span>
+                </button>
+                <button type="button" class="btn btn-secondary" id="btn-regenerate" disabled>
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                  <span>Generate Again</span>
+                </button>
+                <button type="button" class="btn btn-ghost" id="btn-reset">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                  <span>Reset</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <!-- Right Pane: Preview Studio -->
+          <div class="card preview-card">
+            <div class="preview-header">
+              <div class="preview-tabs" role="tablist">
+                <button class="tab-btn active" data-tab="pdf" role="tab" aria-selected="true">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                  PDF Preview
+                </button>
+                <button class="tab-btn" data-tab="outline" role="tab" aria-selected="false">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                  Structured Content
+                </button>
+              </div>
+
+              <div class="preview-actions" id="preview-actions">
+                <a href="#" target="_blank" rel="noopener" class="btn btn-secondary btn-sm disabled" id="btn-open-pdf" aria-disabled="true">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                  Open
+                </a>
+                <a href="#" class="btn btn-primary btn-sm disabled" id="btn-download-pdf" aria-disabled="true">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  Download PDF
+                </a>
+              </div>
+            </div>
+
+            <!-- Active Document Meta Bar -->
+            <div class="doc-meta-strip hidden" id="doc-meta-strip">
+              <div class="doc-meta-badges">
+                <span class="doc-badge" id="meta-doc-type">Report</span>
+                <span class="lang-tag" id="meta-doc-lang">English</span>
+                <span class="source-badge" id="meta-doc-source">Smart Fallback</span>
+              </div>
+              <div class="doc-meta-stats">
+                <span id="meta-doc-pages">0 pages</span>
+                <span>•</span>
+                <span id="meta-doc-size">0 KB</span>
+              </div>
+            </div>
+
+            <!-- Fallback Notice Banner -->
+            <div class="fallback-banner hidden" id="fallback-banner">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+              <span id="fallback-banner-text">Generated using Smart Fallback sample content.</span>
+            </div>
+
+            <!-- Preview Body -->
+            <div class="preview-body">
+              <!-- Empty State -->
+              <div class="preview-empty" id="preview-empty">
+                <div class="empty-illustration">
+                  <svg viewBox="0 0 64 64" fill="none">
+                    <rect x="14" y="6" width="36" height="52" rx="6" fill="#EFF6FF" stroke="#93C5FD" stroke-width="2"/>
+                    <rect x="14" y="6" width="6" height="52" rx="2" fill="#2563EB"/>
+                    <rect x="26" y="18" width="18" height="4" rx="2" fill="#2563EB"/>
+                    <rect x="26" y="27" width="14" height="3" rx="1.5" fill="#93C5FD"/>
+                    <rect x="26" y="34" width="18" height="3" rx="1.5" fill="#BFDBFE"/>
+                    <rect x="26" y="41" width="15" height="3" rx="1.5" fill="#BFDBFE"/>
+                    <circle cx="48" cy="48" r="11" fill="#0EA5E9"/>
+                    <path d="M48 43v10M43 48h10" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>
+                  </svg>
+                </div>
+                <h3>Your PDF Preview Appears Here</h3>
+                <p>Enter a document title, topic, and description on the left — or click <strong>Auto-fill demo</strong> to test instantly.</p>
+                <div class="empty-features">
+                  <span>Cover Page</span>
+                  <span>Table of Contents</span>
+                  <span>Examples &amp; Key Points</span>
+                  <span>Page Numbers</span>
+                </div>
+              </div>
+
+              <!-- Loading Stepper Overlay -->
+              <div class="loading-overlay hidden" id="loading-overlay" role="status" aria-live="polite">
+                <div class="spinner-ring"></div>
+                <h3 id="loading-title">Creating Your PDF...</h3>
+                <p class="loading-sub" id="loading-sub">This typically takes just a few seconds.</p>
+                <ul class="progress-steps" id="progress-steps">
+                  <li data-step="0" class="active"><span class="step-dot"></span>Validating prompt &amp; structure</li>
+                  <li data-step="1"><span class="step-dot"></span>Generating structured content (AI / Fallback)</li>
+                  <li data-step="2"><span class="step-dot"></span>Designing cover page &amp; Table of Contents</li>
+                  <li data-step="3"><span class="step-dot"></span>Compiling PDF headers, footers &amp; page numbers</li>
+                </ul>
+              </div>
+
+              <!-- PDF Iframe Tab -->
+              <div class="tab-panel active hidden" id="panel-pdf">
+                <iframe id="pdf-iframe" title="Generated PDF Preview"></iframe>
+              </div>
+
+              <!-- Structured Outline Tab -->
+              <div class="tab-panel hidden" id="panel-outline">
+                <div class="outline-reader" id="outline-reader"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── OVERVIEW VIEW ────────────────────────────────────── -->
+      <section class="view-section" id="view-overview">
+        <div class="overview-kpis">
+          <div class="stat-card">
+            <span class="stat-title">Total PDFs Generated</span>
+            <strong class="stat-number" id="ov-total-docs">0</strong>
+            <span class="stat-hint">Stored locally in SQLite</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-title">Total Pages Compiled</span>
+            <strong class="stat-number" id="ov-total-pages">0</strong>
+            <span class="stat-hint">Includes cover &amp; TOC pages</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-title">Total File Output</span>
+            <strong class="stat-number" id="ov-total-size">0 KB</strong>
+            <span class="stat-hint">Vector-sharp ReportLab PDFs</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-title">Language Breakdown</span>
+            <strong class="stat-number" id="ov-lang-split">0 EN · 0 HI</strong>
+            <span class="stat-hint">Bilingual Unicode engine</span>
+          </div>
+        </div>
+
+        <div class="overview-grid">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Recent Documents</h2>
+                <p>Click preview to open any generated PDF right inside the studio.</p>
+              </div>
+              <button class="btn btn-secondary btn-sm" type="button" data-goto-view="library">View All</button>
+            </div>
+            <div id="overview-recent-list" class="recent-list"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Documents by Type</h2>
+                <p>Distribution across your generated document library.</p>
+              </div>
+            </div>
+            <div id="overview-type-chart" class="type-bars"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── LIBRARY VIEW ─────────────────────────────────────── -->
+      <section class="view-section" id="view-library">
+        <div class="card">
+          <div class="library-toolbar">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="library-search" placeholder="Search by title, topic, or description..." />
+            </div>
+            <div class="filter-controls">
+              <select id="filter-type" aria-label="Filter by document type">
+                <option value="all">All Types</option>
+                {% for dt in doc_types %}
+                <option value="{{ dt }}">{{ dt }}</option>
+                {% endfor %}
+              </select>
+              <select id="filter-lang" aria-label="Filter by language">
+                <option value="all">All Languages</option>
+                {% for lang in languages %}
+                <option value="{{ lang }}">{{ lang }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th>Document</th>
+                  <th>Type</th>
+                  <th>Language</th>
+                  <th>Source</th>
+                  <th>Pages / Size</th>
+                  <th>Created</th>
+                  <th style="text-align:right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="library-tbody"></tbody>
+            </table>
+          </div>
+          <div class="library-empty hidden" id="library-empty">
+            <p>No documents found matching your filter. Try creating a new PDF!</p>
+            <button type="button" class="btn btn-primary btn-sm" data-goto-view="create">Create New PDF</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ── QUICK TEMPLATES VIEW ─────────────────────────────── -->
+      <section class="view-section" id="view-templates">
+        <div class="templates-header-note">
+          <h2>One-Click Demo Templates</h2>
+          <p>Select any preset below (English or Hindi) to pre-fill the creator form instantly — ideal for fast hackathon demonstrations.</p>
+        </div>
+        <div class="preset-grid dashboard-presets" id="templates-grid">
+          {% for tpl in templates %}
+          <article class="preset-card interactive-tpl" data-template-id="{{ tpl.id }}">
+            <div class="preset-top">
+              <span class="doc-badge">{{ tpl.doc_type }}</span>
+              <span class="lang-tag">{{ tpl.language }}</span>
+            </div>
+            <h3>{{ tpl.title }}</h3>
+            <p class="tpl-topic">{{ tpl.topic }}</p>
+            <p class="tpl-desc">{{ tpl.description }}</p>
+            <button type="button" class="btn btn-secondary btn-sm use-tpl-btn" data-template-id="{{ tpl.id }}">
+              Use This Template →
+            </button>
+          </article>
+          {% endfor %}
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Delete Confirmation Modal -->
+<div class="modal-backdrop hidden" id="delete-modal" role="dialog" aria-modal="true" aria-labelledby="delete-modal-title">
+  <div class="modal-box">
+    <div class="modal-icon-danger">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+    </div>
+    <h3 id="delete-modal-title">Delete Document?</h3>
+    <p id="delete-modal-desc">This will permanently remove the PDF file and its database record.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary" id="delete-cancel">Cancel</button>
+      <button type="button" class="btn btn-danger" id="delete-confirm">Delete PDF</button>
+    </div>
+  </div>
+</div>
+
+<script id="templates-data" type="application/json">{{ templates | tojson }}</script>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% endblock %}
